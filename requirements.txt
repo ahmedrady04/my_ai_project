@@ -1,0 +1,36 @@
+# Core numerical & data
+numpy
+pandas
+joblib
+
+# Classical ML
+scikit-learn
+
+# Deep learning & transformers
+torch
+transformers
+datasets
+
+# API & web
+fastapi
+uvicorn[standard]
+requests
+
+# HTML parsing / scraping / RSS
+beautifulsoup4
+feedparser
+
+# Database
+SQLAlchemy
+psycopg2-binary
+
+# Config & environment
+pydantic
+python-dotenv
+
+# Dashboard
+streamlit
+
+# Optional: dev / notebooks
+jupyter
+ipykernel
