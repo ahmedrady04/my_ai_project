@@ -1,89 +1,140 @@
-# src/preprocessing/pipeline.py
+# src/models/baseline/train_baseline.py
 
-from __future__ import annotations
+import argparse
+import os
+from typing import Tuple
 
-import logging
-from dataclasses import dataclass
-from typing import Optional, Dict, Any
+import joblib
+import pandas as pd
+from sklearn.metrics import (
+    accuracy_score,
+    classification_report,
+    confusion_matrix,
+)
+from sklearn.model_selection import train_test_split
+from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import FunctionTransformer
+from sklearn.feature_extraction.text import TfidfVectorizer
+from sklearn.svm import LinearSVC
 
-from src.preprocessing.arabic_normalization import clean_arabic_text
-
-logger = logging.getLogger(__name__)
-
-
-@dataclass
-class ArticleRecord:
-    """
-    Simple representation of an article for preprocessing.
-    """
-    id: Optional[str]
-    title: Optional[str]
-    content: str
-    source: Optional[str] = None
-    url: Optional[str] = None
-    language: Optional[str] = "ar"
+from src.preprocessing.arabic_normalization import batch_clean_text
 
 
-@dataclass
-class ProcessedArticle:
-    id: Optional[str]
-    title_clean: Optional[str]
-    content_clean: str
-    source: Optional[str]
-    url: Optional[str]
-    language: Optional[str]
+def build_baseline_pipeline() -> Pipeline:
+    clean_transformer = FunctionTransformer(
+        batch_clean_text,
+        validate=False,
+    )
+
+    tfidf = TfidfVectorizer(
+        analyzer="word",
+        ngram_range=(1, 2),
+        min_df=3,
+        max_df=0.9,
+        sublinear_tf=True,
+    )
+
+    clf = LinearSVC(
+        class_weight="balanced",
+        random_state=42,
+    )
+
+    pipeline = Pipeline(
+        steps=[
+            ("clean", clean_transformer),
+            ("tfidf", tfidf),
+            ("clf", clf),
+        ]
+    )
+    return pipeline
 
 
-class ArticlePreprocessor:
-    """
-    Preprocessing pipeline for Arabic news articles.
-
-    Responsibilities:
-      - Basic cleaning / normalization
-      - (optional) language detection in future
-    """
-
-    def __init__(self, assume_arabic: bool = True):
-        self.assume_arabic = assume_arabic
-
-    def preprocess(self, record: ArticleRecord) -> ProcessedArticle:
-        """
-        Clean and normalize the article. For now we assume input is Arabic.
-        """
-        title_clean = clean_arabic_text(record.title or "")
-        content_clean = clean_arabic_text(record.content or "")
-
-        # in future: run lang detection and overwrite record.language
-        language = record.language or ("ar" if self.assume_arabic else None)
-
-        return ProcessedArticle(
-            id=record.id,
-            title_clean=title_clean,
-            content_clean=content_clean,
-            source=record.source,
-            url=record.url,
-            language=language,
+def load_dataset(
+    csv_path: str,
+    text_col: str = "text",
+    label_col: str = "label",
+) -> Tuple[pd.Series, pd.Series]:
+    df = pd.read_csv(csv_path)
+    if text_col not in df.columns or label_col not in df.columns:
+        raise ValueError(
+            f"CSV must contain '{text_col}' and '{label_col}' columns. "
+            f"Found columns: {list(df.columns)}"
         )
+    texts = df[text_col].astype(str)
+    labels = df[label_col].astype(str)
+    return texts, labels
 
-    def to_dict(self, processed: ProcessedArticle) -> Dict[str, Any]:
-        return {
-            "id": processed.id,
-            "title_clean": processed.title_clean,
-            "content_clean": processed.content_clean,
-            "source": processed.source,
-            "url": processed.url,
-            "language": processed.language,
-        }
+
+def train_and_evaluate(
+    csv_path: str,
+    model_out_path: str,
+    text_col: str = "text",
+    label_col: str = "label",
+    test_size: float = 0.2,
+    random_state: int = 42,
+):
+    print(f"[INFO] Loading dataset from {csv_path} ...")
+    X, y = load_dataset(csv_path, text_col=text_col, label_col=label_col)
+
+    print("[INFO] Dataset size:", len(X))
+    print("[INFO] Label distribution:")
+    print(y.value_counts())
+
+    X_train, X_val, y_train, y_val = train_test_split(
+        X,
+        y,
+        test_size=test_size,
+        random_state=random_state,
+        stratify=y,
+    )
+
+    print("[INFO] Building baseline pipeline ...")
+    pipeline = build_baseline_pipeline()
+
+    print("[INFO] Training baseline model ...")
+    pipeline.fit(X_train, y_train)
+
+    print("[INFO] Evaluating on validation set ...")
+    y_pred = pipeline.predict(X_val)
+
+    acc = accuracy_score(y_val, y_pred)
+    print(f"\n[RESULT] Accuracy: {acc:.4f}")
+
+    print("\n[RESULT] Classification report:")
+    print(classification_report(y_val, y_pred, digits=4))
+
+    print("\n[RESULT] Confusion matrix (rows=true, cols=pred):")
+    print(confusion_matrix(y_val, y_pred))
+
+    os.makedirs(os.path.dirname(model_out_path), exist_ok=True)
+    print(f"[INFO] Saving trained model pipeline to {model_out_path} ...")
+    joblib.dump(pipeline, model_out_path)
+
+    print("[INFO] Done. Model ready for inference.")
+
+
+def parse_args():
+    parser = argparse.ArgumentParser(
+        description="Train baseline Arabic fake news classifier (TF-IDF + LinearSVC)."
+    )
+    parser.add_argument("--csv_path", type=str, required=True)
+    parser.add_argument(
+        "--model_out",
+        type=str,
+        default="data/models/baseline.joblib",
+    )
+    parser.add_argument("--text_col", type=str, default="text")
+    parser.add_argument("--label_col", type=str, default="label")
+    parser.add_argument("--test_size", type=float, default=0.2)
+    return parser.parse_args()
 
 
 if __name__ == "__main__":
-    p = ArticlePreprocessor()
-    rec = ArticleRecord(
-        id="1",
-        title="أعلنت الحكومة اليوم عن مشروع جديد.",
-        content="أعلنت الحكومة اليوم عن مشروع جديد يهدف إلى تحسين الخدمات العامة...",
-        source="demo",
-        url=None,
+    args = parse_args()
+    train_and_evaluate(
+        csv_path=args.csv_path,
+        model_out_path=args.model_out,
+        text_col=args.text_col,
+        label_col=args.label_col,
+        test_size=args.test_size,
     )
-    out = p.preprocess(rec)
-    print(out)

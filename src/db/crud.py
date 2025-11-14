@@ -1,6 +1,6 @@
 # src/db/crud.py
 
-from typing import Optional, Dict, Any
+from typing import Optional, Dict, Any, List
 
 from sqlalchemy.orm import Session
 
@@ -16,6 +16,7 @@ def create_prediction_log(
     risk_score: Optional[float],
     model_version: Optional[str],
     source: str = "api",
+    spans: Optional[List[Dict[str, Any]]] = None,
 ) -> PredictionLog:
     db_obj = PredictionLog(
         input_text=input_text,
@@ -24,6 +25,7 @@ def create_prediction_log(
         risk_score=risk_score,
         model_version=model_version,
         source=source,
+        spans=spans,
     )
     db.add(db_obj)
     db.commit()

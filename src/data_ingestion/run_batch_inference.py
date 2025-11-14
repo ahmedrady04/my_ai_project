@@ -12,7 +12,6 @@ import requests
 from src.data_ingestion.rss_fetcher import fetch_all_feeds, RSSArticle
 from src.data_ingestion.web_scraper import fetch_article_content
 
-
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
@@ -33,10 +32,6 @@ def save_processed_urls(path: Path, urls: Set[str]) -> None:
 
 
 def build_article_text(article: RSSArticle, use_full_content: bool) -> str:
-    """
-    Compose full text for model input:
-    - title + newline + content (summary or scraped).
-    """
     title = article.title or ""
     content = article.summary or ""
 
@@ -55,9 +50,6 @@ def send_to_api(
     content: str,
     timeout: int = 15,
 ) -> dict:
-    """
-    Call FastAPI /analyze_article endpoint.
-    """
     endpoint = api_url.rstrip("/") + "/analyze_article"
     payload = {
         "title": article.title,
@@ -91,7 +83,7 @@ def run_batch(
             continue
 
         if art.link in processed_urls:
-            continue  # already processed
+            continue
 
         full_text = build_article_text(art, use_full_content=use_full_content)
         if not full_text.strip():
@@ -107,7 +99,6 @@ def run_batch(
         new_count += 1
         processed_urls.add(art.link)
 
-        # Log a short summary
         logger.info(
             "Analyzed [%s] label=%s risk=%.3f url=%s",
             art.source_name,
@@ -128,30 +119,25 @@ def parse_args():
         "--api_url",
         type=str,
         default="http://localhost:8000",
-        help="Base URL for the FastAPI service (e.g., http://localhost:8000).",
     )
     parser.add_argument(
         "--rss_config",
         type=str,
         default="config/rss_feeds.json",
-        help="Path to RSS feeds JSON config.",
     )
     parser.add_argument(
         "--processed_urls_file",
         type=str,
         default="data/processed/processed_urls.txt",
-        help="File to store list of already-processed article URLs.",
     )
     parser.add_argument(
         "--use_full_content",
         action="store_true",
-        help="If set, try to scrape full article content from the article URL.",
     )
     parser.add_argument(
         "--limit_per_feed",
         type=int,
         default=30,
-        help="Max number of items to fetch per feed per run.",
     )
     return parser.parse_args()
 

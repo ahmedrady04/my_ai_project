@@ -1,6 +1,6 @@
 # src/api/main.py
 
-from typing import List
+from typing import List, Optional
 
 from fastapi import FastAPI, Depends
 from fastapi.middleware.cors import CORSMiddleware
@@ -13,11 +13,14 @@ from src.api.schemas import (
     PredictionResult,
     BatchPredictionResult,
     HealthResponse,
+    PropagandaSpan,
+    AnalyzeArticleResult,
 )
-from src.api.dependencies import get_db, get_detector, detector_instance
+from src.api.dependencies import get_db, get_detector, get_span_detector
 from src.config.settings import settings
 from src.db.crud import create_prediction_log
 from src.models.transformer.infer_transformer import TransformerMisinfoDetector
+from src.models.transformer.span_detection import PropagandaSpanDetector
 
 
 app = FastAPI(
@@ -26,10 +29,9 @@ app = FastAPI(
     description="API for Arabic misinformation & propaganda detection.",
 )
 
-# Basic CORS (relax as needed)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],   # tighten in prod
+    allow_origins=["*"],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -38,25 +40,17 @@ app.add_middleware(
 
 @app.on_event("startup")
 def startup_event():
-    """
-    Load the transformer model once at startup.
-    """
-    global detector_instance
-    if detector_instance is None:
-        detector_instance = TransformerMisinfoDetector(model_dir=settings.MODEL_DIR)
-        # You can log model info here
-        print(f"[API] Loaded model from {settings.MODEL_DIR}")
+    _ = get_detector()
+    _ = get_span_detector()
 
 
 @app.get("/health", response_model=HealthResponse)
 def health_check():
-    """
-    Simple health endpoint.
-    """
-    model_loaded = detector_instance is not None
+    detector = get_detector()
+    model_loaded = detector is not None
     model_name = None
     if model_loaded:
-        model_name = detector_instance.model.config._name_or_path
+        model_name = detector.model.config._name_or_path
 
     return HealthResponse(
         status="ok",
@@ -71,12 +65,8 @@ def predict(
     db: Session = Depends(get_db),
     detector: TransformerMisinfoDetector = Depends(get_detector),
 ):
-    """
-    Predict label / probabilities / risk for a single Arabic text.
-    """
     result = detector.predict_one(request.text)
 
-    # Log prediction
     create_prediction_log(
         db,
         input_text=request.text,
@@ -85,6 +75,7 @@ def predict(
         risk_score=result["risk_score"],
         model_version=detector.model.config._name_or_path,
         source="api",
+        spans=None,
     )
 
     return PredictionResult(
@@ -102,15 +93,11 @@ def batch_predict(
     db: Session = Depends(get_db),
     detector: TransformerMisinfoDetector = Depends(get_detector),
 ):
-    """
-    Predict for a list of texts. Optionally logs all predictions.
-    """
     outputs = []
     for text in request.texts:
         res = detector.predict_one(text)
         outputs.append(res)
 
-        # You may choose to log only high-risk predictions, etc.
         create_prediction_log(
             db,
             input_text=text,
@@ -119,6 +106,7 @@ def batch_predict(
             risk_score=res["risk_score"],
             model_version=detector.model.config._name_or_path,
             source="api_batch",
+            spans=None,
         )
 
     results = [
@@ -135,23 +123,33 @@ def batch_predict(
     return BatchPredictionResult(results=results)
 
 
-@app.post("/analyze_article", response_model=PredictionResult)
+@app.post("/analyze_article", response_model=AnalyzeArticleResult)
 def analyze_article(
     request: AnalyzeArticleRequest,
     db: Session = Depends(get_db),
     detector: TransformerMisinfoDetector = Depends(get_detector),
+    span_detector: Optional[PropagandaSpanDetector] = Depends(get_span_detector),
 ):
-    """
-    Analyze a full article (title + content).
-    For now, we just concatenate title + content and classify.
-    Later, this endpoint can:
-      - run sentence-level analysis
-      - highlight propaganda spans
-    """
     full_text = f"{request.title or ''}\n{request.content}".strip()
     result = detector.predict_one(full_text)
 
-    # Log prediction (source could be extended with request.source or request.url)
+    spans: List[PropagandaSpan] = []
+    spans_json: List[dict] = []
+
+    if span_detector is not None:
+        span_preds = span_detector.analyze_article(full_text)
+        for sp in span_preds:
+            span_obj = PropagandaSpan(
+                sentence=sp.sentence,
+                label=sp.label,
+                probabilities=sp.probabilities,
+                risk_score=sp.risk_score,
+                start_char=sp.start_char,
+                end_char=sp.end_char,
+            )
+            spans.append(span_obj)
+            spans_json.append(span_obj.dict())
+
     create_prediction_log(
         db,
         input_text=full_text,
@@ -160,12 +158,14 @@ def analyze_article(
         risk_score=result["risk_score"],
         model_version=detector.model.config._name_or_path,
         source=request.source or "api_article",
+        spans=spans_json,
     )
 
-    return PredictionResult(
+    return AnalyzeArticleResult(
         label=result["label"],
         probabilities=result["probabilities"],
         risk_score=result["risk_score"],
         model_version=detector.model.config._name_or_path,
         text=full_text,
+        spans=spans,
     )

@@ -3,7 +3,7 @@
 import argparse
 import os
 import json
-from typing import Dict, List, Tuple
+from typing import Dict, Tuple
 
 import numpy as np
 import pandas as pd
@@ -26,21 +26,17 @@ def load_data(
     test_size: float = 0.1,
     random_state: int = 42,
 ) -> Tuple[DatasetDict, Dict[str, int], Dict[int, str]]:
-    """
-    Load labeled CSV and create HF DatasetDict with train/validation splits.
-    """
     df = pd.read_csv(csv_path)
 
     if text_col not in df.columns or label_col not in df.columns:
         raise ValueError(
-            f"CSV must contain '{text_col}' and '{label_col}'. "
+            f"CSV must contain '{text_col}' and '{label_col}' columns. "
             f"Found: {list(df.columns)}"
         )
 
     df = df[[text_col, label_col]].dropna()
     df = df.rename(columns={text_col: "text", label_col: "label_str"})
 
-    # Map labels -> ids
     label_list = sorted(df["label_str"].unique().tolist())
     label2id = {lbl: i for i, lbl in enumerate(label_list)}
     id2label = {i: lbl for lbl, i in label2id.items()}
@@ -71,14 +67,7 @@ def tokenize_datasets(
     tokenizer,
     max_length: int = 256,
 ) -> DatasetDict:
-    """
-    Tokenize text field for all splits.
-    """
-
     def preprocess_batch(examples):
-        # Do NOT aggressively normalize Arabic here; AraBERT was pretrained
-        # on its own preprocessing. If you want, you can later plug in
-        # arabert.preprocess.ArabertPreprocessor.
         return tokenizer(
             examples["text"],
             truncation=True,
@@ -91,14 +80,10 @@ def tokenize_datasets(
         batched=True,
         remove_columns=["text"],
     )
-
     return tokenized
 
 
 def compute_metrics(eval_pred):
-    """
-    Compute Accuracy, Precision, Recall, F1 (weighted).
-    """
     logits, labels = eval_pred
     preds = np.argmax(logits, axis=-1)
 
@@ -142,7 +127,6 @@ def train_transformer(
     num_labels = len(label2id)
     print("[INFO] Labels mapping:", label2id)
 
-    print(f"[INFO] Loading tokenizer & model: {base_model_name} ...")
     tokenizer = AutoTokenizer.from_pretrained(base_model_name)
     model = AutoModelForSequenceClassification.from_pretrained(
         base_model_name,
@@ -154,7 +138,6 @@ def train_transformer(
     print("[INFO] Tokenizing datasets ...")
     tokenized_datasets = tokenize_datasets(dataset, tokenizer, max_length=max_length)
 
-    # Training arguments
     training_args = TrainingArguments(
         output_dir=output_dir,
         evaluation_strategy="epoch",
@@ -194,7 +177,6 @@ def train_transformer(
     trainer.save_model(output_dir)
     tokenizer.save_pretrained(output_dir)
 
-    # Save label mapping explicitly (for convenience)
     label_map_path = os.path.join(output_dir, "label_mapping.json")
     with open(label_map_path, "w", encoding="utf-8") as f:
         json.dump(
@@ -213,23 +195,16 @@ def parse_args():
     parser = argparse.ArgumentParser(
         description="Fine-tune an Arabic transformer (AraBERT) for news multi-class classification."
     )
-    parser.add_argument(
-        "--train_csv",
-        type=str,
-        required=True,
-        help="Path to labeled CSV file.",
-    )
+    parser.add_argument("--train_csv", type=str, required=True)
     parser.add_argument(
         "--base_model_name",
         type=str,
         default="aubmindlab/bert-base-arabertv02",
-        help="Base transformer model name (e.g., aubmindlab/bert-base-arabertv02).",
     )
     parser.add_argument(
         "--output_dir",
         type=str,
-        default="data/models/arabert_news_classifier",
-        help="Directory to save fine-tuned model.",
+        default="data/models/arabic_news_transformer",
     )
     parser.add_argument("--text_col", type=str, default="text")
     parser.add_argument("--label_col", type=str, default="label")
@@ -241,7 +216,6 @@ def parse_args():
     parser.add_argument("--warmup_ratio", type=float, default=0.1)
     parser.add_argument("--test_size", type=float, default=0.1)
     parser.add_argument("--seed", type=int, default=42)
-
     return parser.parse_args()
 
 

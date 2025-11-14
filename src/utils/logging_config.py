@@ -3,7 +3,6 @@
 import logging
 import logging.handlers
 from pathlib import Path
-from typing import Optional
 
 
 def configure_logging(
@@ -11,18 +10,11 @@ def configure_logging(
     log_file: str = "app.log",
     level: int = logging.INFO,
 ) -> None:
-    """
-    Configure root logger:
-      - Console handler
-      - Rotating file handler
-    """
     Path(log_dir).mkdir(parents=True, exist_ok=True)
     log_path = Path(log_dir) / log_file
 
     logger = logging.getLogger()
     logger.setLevel(level)
-
-    # Clear existing handlers (useful for re-runs)
     logger.handlers.clear()
 
     formatter = logging.Formatter(
@@ -30,16 +22,14 @@ def configure_logging(
         datefmt="%Y-%m-%d %H:%M:%S",
     )
 
-    # Console handler
     ch = logging.StreamHandler()
     ch.setLevel(level)
     ch.setFormatter(formatter)
     logger.addHandler(ch)
 
-    # Rotating file handler
     fh = logging.handlers.RotatingFileHandler(
         log_path,
-        maxBytes=5 * 1024 * 1024,  # 5 MB
+        maxBytes=5 * 1024 * 1024,
         backupCount=5,
         encoding="utf-8",
     )

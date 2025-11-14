@@ -1,5 +1,5 @@
 # src/__init__.py
 
 """
-Arabic Misinfo Detector package.
+Arabic Misinfo & Propaganda Detector package.
 """

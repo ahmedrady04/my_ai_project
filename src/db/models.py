@@ -1,7 +1,6 @@
 # src/db/models.py
 
 from datetime import datetime
-from typing import Optional
 
 from sqlalchemy import (
     Column,
@@ -25,5 +24,6 @@ class PredictionLog(Base):
     probabilities = Column(JSONB, nullable=True)   # {label: prob}
     risk_score = Column(Float, nullable=True)
     model_version = Column(String(100), nullable=True)
-    source = Column(String(100), nullable=True)    # e.g. "api", "rss_ingestion"
+    source = Column(String(100), nullable=True)    # e.g., "api", "rss_ingestion"
+    spans = Column(JSONB, nullable=True)           # list of propaganda spans
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)

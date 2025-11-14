@@ -4,16 +4,23 @@ from pydantic import BaseSettings
 
 
 class Settings(BaseSettings):
-    # Postgres: e.g. postgresql://user:password@localhost:5432/misinfo_db
+    # --- Core app ---
+    APP_NAME: str = "Arabic Misinfo & Propaganda Detector"
+
+    # --- Database ---
+    # Example: postgresql://user:password@localhost:5432/misinfo_db
     DATABASE_URL: str = "postgresql://user:password@localhost:5432/misinfo_db"
 
-    # Directory where the fine-tuned transformer model is saved
+    # --- Models ---
     MODEL_DIR: str = "data/models/arabic_news_transformer"
+    SPAN_MODEL_DIR: str = "data/models/arabic_span_classifier"
+    ENABLE_SPAN_DETECTOR: bool = True
 
-    APP_NAME: str = "Arabic Misinfo Detector API"
+    # --- Ingestion ---
+    RSS_CONFIG_PATH: str = "config/rss_feeds.json"
 
     class Config:
-        env_file = ".env"  # optional, if you want to load env vars from a file
+        env_file = ".env"
 
 
 settings = Settings()

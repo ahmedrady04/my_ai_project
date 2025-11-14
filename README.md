@@ -1,8 +1,9 @@
-# Arabic Misinformation & Propaganda Detector 📰🇸🇦🇪🇬🇱🇧
+# Arabic Misinformation & Propaganda Detector 📰
 
 End-to-end system for detecting **Arabic fake news, misleading content, and propaganda** using:
+
 - Baseline TF-IDF + LinearSVC
-- Fine-tuned AraBERT transformer
+- Fine-tuned AraBERT transformer (multi-class)
 - Sentence-level propaganda span detection
 - FastAPI backend + PostgreSQL
 - Streamlit dashboard

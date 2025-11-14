@@ -1,17 +1,17 @@
 # src/api/dependencies.py
 
-from typing import Generator
+from typing import Generator, Optional
 
 from fastapi import Depends
 from sqlalchemy.orm import Session
 
 from src.db.session import SessionLocal
 from src.models.transformer.infer_transformer import TransformerMisinfoDetector
+from src.models.transformer.span_detection import PropagandaSpanDetector
 from src.config.settings import settings
 
-
-# Global singleton-like detector, initialized in startup event (main.py)
-detector_instance: TransformerMisinfoDetector | None = None
+_classifier_instance: Optional[TransformerMisinfoDetector] = None
+_span_detector_instance: Optional[PropagandaSpanDetector] = None
 
 
 def get_db() -> Generator[Session, None, None]:
@@ -23,8 +23,22 @@ def get_db() -> Generator[Session, None, None]:
 
 
 def get_detector() -> TransformerMisinfoDetector:
-    global detector_instance
-    if detector_instance is None:
-        # Fallback lazy init (just in case startup didn't run)
-        detector_instance = TransformerMisinfoDetector(model_dir=settings.MODEL_DIR)
-    return detector_instance
+    global _classifier_instance
+    if _classifier_instance is None:
+        _classifier_instance = TransformerMisinfoDetector(model_dir=settings.MODEL_DIR)
+    return _classifier_instance
+
+
+def get_span_detector() -> Optional[PropagandaSpanDetector]:
+    global _span_detector_instance
+
+    if not settings.ENABLE_SPAN_DETECTOR:
+        return None
+
+    if _span_detector_instance is None:
+        try:
+            _span_detector_instance = PropagandaSpanDetector(model_dir=settings.SPAN_MODEL_DIR)
+        except FileNotFoundError:
+            _span_detector_instance = None
+
+    return _span_detector_instance

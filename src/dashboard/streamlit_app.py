@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime
+import html
 import json
 from typing import List, Optional
 
@@ -15,10 +16,6 @@ from src.config.settings import settings
 from src.db.session import SessionLocal
 from src.db.models import PredictionLog
 
-
-# -----------------------
-# DB helper
-# -----------------------
 
 def get_db_session() -> Session:
     return SessionLocal()
@@ -33,9 +30,6 @@ def fetch_predictions(
     min_risk: float = 0.0,
     limit: int = 100,
 ) -> pd.DataFrame:
-    """
-    Query prediction_logs with filters and return as pandas DataFrame.
-    """
     query = db.query(PredictionLog)
 
     if labels:
@@ -71,14 +65,11 @@ def fetch_predictions(
                 "model_version": r.model_version,
                 "input_text": r.input_text,
                 "probabilities": r.probabilities or {},
+                "spans": r.spans or [],
             }
         )
     return pd.DataFrame(data)
 
-
-# -----------------------
-# API helper
-# -----------------------
 
 def call_predict_api(api_url: str, text: str, timeout: int = 15) -> dict:
     endpoint = api_url.rstrip("/") + "/predict"
@@ -88,9 +79,54 @@ def call_predict_api(api_url: str, text: str, timeout: int = 15) -> dict:
     return resp.json()
 
 
-# -----------------------
-# Streamlit UI
-# -----------------------
+def highlight_spans_html(text: str, spans: List[dict]) -> str:
+    if not spans:
+        return html.escape(text)
+
+    spans_sorted = sorted(spans, key=lambda s: s.get("start_char", 0))
+    result_parts = []
+    cursor = 0
+    text_len = len(text)
+
+    for sp in spans_sorted:
+        start = int(sp.get("start_char", 0))
+        end = int(sp.get("end_char", 0))
+        label = sp.get("label", "span")
+        risk = float(sp.get("risk_score", 0.0))
+
+        start = max(0, min(start, text_len))
+        end = max(start, min(end, text_len))
+
+        if end <= start:
+            continue
+        if start < cursor:
+            continue
+
+        if cursor < start:
+            plain = html.escape(text[cursor:start])
+            result_parts.append(plain)
+
+        span_text = html.escape(text[start:end])
+
+        bg_color = "#ffe082"
+        if risk >= 0.8:
+            bg_color = "#ff8a80"
+        elif risk >= 0.6:
+            bg_color = "#ffcc80"
+
+        tooltip = f"{label} (risk={risk:.2f})"
+        span_html = (
+            f'<mark style="background-color:{bg_color}; padding:1px 3px;" '
+            f'title="{html.escape(tooltip)}">{span_text}</mark>'
+        )
+        result_parts.append(span_html)
+        cursor = end
+
+    if cursor < text_len:
+        result_parts.append(html.escape(text[cursor:]))
+
+    return "".join(result_parts)
+
 
 def main():
     st.set_page_config(
@@ -101,12 +137,11 @@ def main():
     st.title("📰 نظام كشف الأخبار المضلِّلة والدعاية - العربية")
     st.markdown(
         """
-        هذا النظام يقوم بتحليل الأخبار والنصوص العربية وتصنيفها إلى:
+        يقوم هذا النظام بتحليل الأخبار والنصوص العربية وتصنيفها إلى:
         **حقيقي، مضلِّل، كاذب، دعائي** مع درجة خطورة *(Risk Score)*.
         """
     )
 
-    # Sidebar: configuration
     st.sidebar.header("⚙️ الإعدادات")
 
     default_api_url = "http://localhost:8000"
@@ -117,29 +152,21 @@ def main():
     )
 
     st.sidebar.markdown("---")
-
     st.sidebar.subheader("📊 فلاتر الاستكشاف")
 
-    # For filters, we need DB data (for unique label/source lists)
     db = get_db_session()
     try:
-        # Get unique labels and sources
         labels_df = (
             pd.read_sql(
-                db.query(PredictionLog.predicted_label)
-                .distinct()
-                .statement,
+                db.query(PredictionLog.predicted_label).distinct().statement,
                 db.bind,
             )
             if db.bind is not None
             else pd.DataFrame()
         )
-
         sources_df = (
             pd.read_sql(
-                db.query(PredictionLog.source)
-                .distinct()
-                .statement,
+                db.query(PredictionLog.source).distinct().statement,
                 db.bind,
             )
             if db.bind is not None
@@ -175,14 +202,8 @@ def main():
     today = datetime.date.today()
     default_start = today - datetime.timedelta(days=7)
 
-    start_date = st.sidebar.date_input(
-        "من تاريخ",
-        value=default_start,
-    )
-    end_date = st.sidebar.date_input(
-        "إلى تاريخ",
-        value=today,
-    )
+    start_date = st.sidebar.date_input("من تاريخ", value=default_start)
+    end_date = st.sidebar.date_input("إلى تاريخ", value=today)
 
     min_risk = st.sidebar.slider(
         "الحد الأدنى لدرجة الخطورة",
@@ -203,8 +224,9 @@ def main():
     st.sidebar.markdown("---")
     st.sidebar.write(f"📦 قاعدة البيانات: `{settings.DATABASE_URL}`")
 
-    # Tabs: manual analysis vs exploration
-    tab_manual, tab_explore = st.tabs(["🧪 تحليل نص يدويًا", "📚 استكشاف الأخبار المصنَّفة"])
+    tab_manual, tab_explore = st.tabs(
+        ["🧪 تحليل نص يدويًا", "📚 استكشاف الأخبار المصنَّفة"]
+    )
 
     with tab_manual:
         st.subheader("🧪 تحليل نص يدويًا")
@@ -228,7 +250,6 @@ def main():
                         st.success("تم التحليل بنجاح ✅")
 
                         col1, col2 = st.columns(2)
-
                         with col1:
                             st.markdown("### النتيجة")
                             st.write(f"**التصنيف:** `{result.get('label', 'N/A')}`")
@@ -257,7 +278,7 @@ def main():
                                     prob_df.set_index("التصنيف")["الاحتمال"]
                                 )
                             else:
-                                st.info("لا توجد احتمالات متاحة (ربما نموذج خط أساس).")
+                                st.info("لا توجد احتمالات متاحة.")
 
                         with st.expander("النص الأصلي"):
                             st.write(manual_text)
@@ -269,8 +290,8 @@ def main():
             try:
                 df = fetch_predictions(
                     db=db,
-                    labels=selected_labels if selected_labels else None,
-                    sources=selected_sources if selected_sources else None,
+                    labels=selected_labels or None,
+                    sources=selected_sources or None,
                     start_date=start_date,
                     end_date=end_date,
                     min_risk=min_risk,
@@ -285,7 +306,6 @@ def main():
         else:
             st.markdown(f"**عدد السجلات المعروضة:** {len(df)}")
 
-            # Compact view
             display_cols = [
                 "id",
                 "created_at",
@@ -298,7 +318,6 @@ def main():
                 use_container_width=True,
             )
 
-            # Detailed view: select one prediction by ID
             st.markdown("---")
             st.markdown("### 🔍 تفاصيل سجل معيَّن")
 
@@ -321,10 +340,8 @@ def main():
             with st.expander("النص الكامل"):
                 st.write(selected_row["input_text"])
 
-            # Show probabilities if present
             probs = selected_row.get("probabilities", {})
             if isinstance(probs, str):
-                # In case DB stored JSON as string
                 try:
                     probs = json.loads(probs)
                 except Exception:
@@ -342,8 +359,34 @@ def main():
                     .sort_values("الاحتمال", ascending=False)
                 )
                 st.bar_chart(prob_df.set_index("التصنيف")["الاحتمال"])
+
+            raw_spans = selected_row.get("spans", [])
+            if isinstance(raw_spans, str):
+                try:
+                    raw_spans = json.loads(raw_spans)
+                except Exception:
+                    raw_spans = []
+
+            if raw_spans:
+                st.markdown("#### 🧯 الجمل المشبوهة (تقنيات الدعاية)")
+
+                spans_df = pd.DataFrame(raw_spans)
+                if not spans_df.empty:
+                    st.dataframe(
+                        spans_df[["label", "risk_score", "sentence", "start_char", "end_char"]],
+                        use_container_width=True,
+                    )
+
+                st.markdown("#### 🖍 النص مع إبراز الجمل المشبوهة")
+                highlighted_html = highlight_spans_html(
+                    selected_row["input_text"], raw_spans
+                )
+                st.markdown(
+                    f"<div style='direction:rtl; text-align:right; font-size:1.05em;'>{highlighted_html}</div>",
+                    unsafe_allow_html=True,
+                )
             else:
-                st.info("لا توجد احتمالات محفوظة لهذا السجل.")
+                st.info("لا توجد جمل دعائية محفوظة لهذا السجل.")
 
 
 if __name__ == "__main__":

@@ -1,10 +1,7 @@
 # src/utils/evaluation.py
 
-from __future__ import annotations
+from typing import Dict, Any, List
 
-from typing import Dict, Any, List, Tuple
-
-import numpy as np
 from sklearn.metrics import (
     classification_report,
     confusion_matrix,
@@ -18,9 +15,6 @@ def evaluate_predictions(
     y_pred: List[str],
     labels: List[str] | None = None,
 ) -> Dict[str, Any]:
-    """
-    Compute common classification metrics.
-    """
     if labels is None:
         labels = sorted(set(y_true) | set(y_pred))
 

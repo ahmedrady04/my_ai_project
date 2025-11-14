@@ -4,7 +4,8 @@ import argparse
 import os
 import json
 from dataclasses import dataclass
-from typing import Dict, List, Tuple
+from pathlib import Path
+from typing import Dict, List, Tuple, Optional
 
 import numpy as np
 import pandas as pd
@@ -15,12 +16,15 @@ from sklearn.metrics import accuracy_score, precision_recall_fscore_support
 from transformers import (
     AutoTokenizer,
     AutoModelForSequenceClassification,
-    Trainer,
     TrainingArguments,
+    Trainer,
 )
 
+import re
+import torch
 
-# --------- Training ---------
+
+# ---------- Training (sentence-level) ----------
 
 def load_sentence_data(
     csv_path: str,
@@ -28,7 +32,7 @@ def load_sentence_data(
     label_col: str = "label",
     test_size: float = 0.1,
     random_state: int = 42,
-) -> Tuple[DatasetDict, Dict[str, int], Dict[int, str]]:
+):
     df = pd.read_csv(csv_path)
 
     if text_col not in df.columns or label_col not in df.columns:
@@ -162,7 +166,6 @@ def train_span_classifier(
     trainer.save_model(output_dir)
     tokenizer.save_pretrained(output_dir)
 
-    # Save label mapping
     label_map_path = os.path.join(output_dir, "label_mapping.json")
     with open(label_map_path, "w", encoding="utf-8") as f:
         json.dump(
@@ -205,12 +208,7 @@ def parse_train_args():
     return parser.parse_args()
 
 
-# --------- Inference (span detection) ---------
-
-import re
-import torch
-from pathlib import Path
-
+# ---------- Inference (span detection) ----------
 
 @dataclass
 class SpanPrediction:
@@ -223,13 +221,9 @@ class SpanPrediction:
 
 
 class PropagandaSpanDetector:
-    """
-    Detect propaganda-like sentences in a longer Arabic text.
+    SENT_SPLIT_REGEX = re.compile(r"(?<=[\.!\؟\!؟])\s+")
 
-    Assumes labels include at least one 'none' class for neutral sentences.
-    """
-
-    def __init__(self, model_dir: str = "data/models/arabic_span_classifier", device: str | None = None):
+    def __init__(self, model_dir: str = "data/models/arabic_span_classifier", device: Optional[str] = None):
         self.model_dir = Path(model_dir)
         if not self.model_dir.exists():
             raise FileNotFoundError(
@@ -247,11 +241,9 @@ class PropagandaSpanDetector:
         self.model.to(self.device)
         self.model.eval()
 
-        # label mapping
         self.label2id = self.model.config.label2id
         self.id2label = self.model.config.id2label
 
-        # try mapping file
         mapping_file = self.model_dir / "label_mapping.json"
         if mapping_file.exists():
             with open(mapping_file, "r", encoding="utf-8") as f:
@@ -260,10 +252,11 @@ class PropagandaSpanDetector:
             raw_id2label = mapping.get("id2label", self.id2label)
             self.id2label = {int(k): v for k, v in raw_id2label.items()}
 
-        # which label is "none"/neutral?
-        self.none_labels = {lbl for lbl in self.label2id.keys() if lbl.lower() in {"none", "neutral", "no_propaganda"}}
+        self.none_labels = {
+            lbl for lbl in self.label2id.keys()
+            if lbl.lower() in {"none", "neutral", "no_propaganda"}
+        }
 
-        # risk weight per sentence label (you can tweak)
         self.risk_weights = {
             "none": 0.0,
             "neutral": 0.0,
@@ -274,19 +267,11 @@ class PropagandaSpanDetector:
         }
         self.default_risk_weight = 0.6
 
-    # simple Arabic sentence splitter
-    SENT_SPLIT_REGEX = re.compile(r"(?<=[\.!\؟\!؟])\s+")
-
     def _split_sentences(self, text: str) -> List[Tuple[str, int, int]]:
-        """
-        Split text into sentences and track character offsets.
-        Returns list of (sentence, start_char, end_char).
-        """
         text = text.strip()
         if not text:
             return []
 
-        # We manually walk the string to track offsets after splitting
         parts = re.split(self.SENT_SPLIT_REGEX, text)
         sentences = []
         offset = 0
@@ -297,7 +282,6 @@ class PropagandaSpanDetector:
                 offset += len(part)
                 continue
 
-            # find this sentence from current offset onwards
             idx = text.find(sent, offset)
             if idx == -1:
                 idx = offset
@@ -315,7 +299,7 @@ class PropagandaSpanDetector:
             score += p * w
         return float(max(0.0, min(1.0, score)))
 
-    def _predict_sentence(self, sentence: str, max_length: int = 128) -> Tuple[str, Dict[str, float], float]:
+    def _predict_sentence(self, sentence: str, max_length: int = 128):
         inputs = self.tokenizer(
             sentence,
             return_tensors="pt",
@@ -346,14 +330,6 @@ class PropagandaSpanDetector:
         min_prob: float = 0.5,
         min_risk: float = 0.4,
     ) -> List[SpanPrediction]:
-        """
-        Analyze article text and return suspicious sentences as spans.
-
-        Filters:
-          - ignore sentences where predicted label is in none_labels
-          - ignore if max probability < min_prob
-          - ignore if sentence risk < min_risk
-        """
         spans: List[SpanPrediction] = []
         sentences = self._split_sentences(text)
 
@@ -362,8 +338,8 @@ class PropagandaSpanDetector:
                 continue
 
             label, probs, risk = self._predict_sentence(sent, max_length=max_length)
-
             max_prob = max(probs.values()) if probs else 0.0
+
             if label in self.none_labels:
                 continue
             if max_prob < min_prob:
@@ -386,7 +362,6 @@ class PropagandaSpanDetector:
 
 
 if __name__ == "__main__":
-    # CLI training entrypoint
     args = parse_train_args()
     os.makedirs(args.output_dir, exist_ok=True)
     train_span_classifier(
